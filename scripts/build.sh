@@ -1,26 +1,49 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$(realpath "${1:?Specify source directory}")"
 
-: "${KERNEL_SRC:?Set KERNEL_SRC to extracted patched kernel source}"
-: "${CLANG_DIR:?Set CLANG_DIR to clang-r596125 directory}"
+mkdir -p "${2:?Specify output directory}"
+OUT="$(realpath "$2")"
 
-OUT="${OUT:-$REPO/build}"
-JOBS="${JOBS:-6}"
+JOBS="${JOBS:-4}"
 
-export PATH="$CLANG_DIR/bin:$PATH"
+if [ -e "$SRC/.git" ]; then
+    test "$(git -C "$SRC" rev-parse HEAD)" = \
+         "$(cat "$REPO/SOURCE_COMMIT")"
+
+    git -C "$SRC" apply --reverse --check \
+        "$REPO/patches/droidspaces.patch"
+fi
 
 clang --version
 
-mkdir -p "$OUT"
 cp "$REPO/configs/droidspaces.config" "$OUT/.config"
 
-make -C "$KERNEL_SRC" O="$OUT" \
-    ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+ARGS=(
+    O="$OUT"
+    ARCH=arm64
+    LLVM=1
+    LLVM_IAS=1
+    CC=clang
+    LD=ld.lld
+    AR=llvm-ar
+    NM=llvm-nm
+    OBJCOPY=llvm-objcopy
+    OBJDUMP=llvm-objdump
+    STRIP=llvm-strip
+    READELF=llvm-readelf
+    CROSS_COMPILE=aarch64-linux-gnu-
+    CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+    CLANG_TRIPLE=aarch64-linux-gnu-
+)
 
-make -C "$KERNEL_SRC" O="$OUT" \
-    ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-    -j"$JOBS" Image
+make -C "$SRC" "${ARGS[@]}" olddefconfig
+make -C "$SRC" "${ARGS[@]}" -j"$JOBS" Image
+
+test -s "$OUT/arch/arm64/boot/Image"
 
 sha256sum "$OUT/arch/arm64/boot/Image"
+
+echo "Kernel: $OUT/arch/arm64/boot/Image"
